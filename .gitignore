@@ -6,3 +6,6 @@ data/raw/
 *.duckdb
 *.parquet
 .env
+ data/
+ *.zip
+ BOGM_sarson_*.csv
