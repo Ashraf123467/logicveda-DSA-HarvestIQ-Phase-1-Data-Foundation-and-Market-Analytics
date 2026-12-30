@@ -18,6 +18,9 @@ EXPECTED_COLUMNS = [
     "MOISTURE",
 ]
 
+from src.validate import validate_dataframe
+validate_dataframe(df, source_name="BOGM_Apr26.csv")
+
 DATE_START = pd.Timestamp("2025-12-01")
 DATE_END = pd.Timestamp("2026-11-30")
 VALID_TYPES = {"KHARID", "PURCHASE", "PUR", "TEL BIKRI", "KHAL BIKRI", "SALE"}
