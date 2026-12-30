@@ -63,3 +63,13 @@ Transaction BR10791, 2 February 2026: 5 quintal, rate Rs 5,930, oil 40.5%, moist
 ## Main risk
 
 **D09.** In a first check, rates do not rise with oil content. RATE may therefore be a 42% basis rate, with premiums settled outside the file. If so, D04 would distort the paid-against-market result. To be confirmed with the client before findings are reported.
+
+
+### Decision #6: Change Request — Display of Oil Premiums vs. Deductions
+- **Date:** 2026-12-30
+- **Requested by:** Suresh Garg (Managing Director)
+- **Approved by:** Pooja Garg / Suresh Garg (30 Dec, 6:40 pm)
+- **Status:** Resolved
+- **Context:** Week 2 change request asking to show only the average premium, not the deductions. Team flagged that hiding deductions would distort net-cost visibility and conflict with BRD Requirement R17 and stakeholder transparency for farmers' leaders.
+- **Decision:** Keep **Average Premium** as the headline KPI on the **Executive Overview** tab, while retaining **premiums, deductions, and the net average oil adjustment** in the **Lab Insights and Audit** tab.
+- **Impact:** Satisfies MD morning-read preference without obscuring deductions or violating R17 audit compliance.
