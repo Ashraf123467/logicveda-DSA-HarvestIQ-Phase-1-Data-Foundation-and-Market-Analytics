@@ -73,3 +73,14 @@ Transaction BR10791, 2 February 2026: 5 quintal, rate Rs 5,930, oil 40.5%, moist
 - **Context:** Week 2 change request asking to show only the average premium, not the deductions. Team flagged that hiding deductions would distort net-cost visibility and conflict with BRD Requirement R17 and stakeholder transparency for farmers' leaders.
 - **Decision:** Keep **Average Premium** as the headline KPI on the **Executive Overview** tab, while retaining **premiums, deductions, and the net average oil adjustment** in the **Lab Insights and Audit** tab.
 - **Impact:** Satisfies MD morning-read preference without obscuring deductions or violating R17 audit compliance.
+
+### Decision #7: Average Oil Content by Village (R18 — Change Request)
+- **Date:** 2026-12-31
+- **Requested by:** Suresh Garg (MD) via Pooja Garg (Director, Purchase)
+- **Approved by:** Pooja Garg (31 Dec, 6:02 pm)
+- **Status:** Accepted (pending confirmation reply)
+- **Decision:**
+  - Include **Average Oil Content by Village** (R18) in Release 1.0 under the Lab Insights tab and Findings Report (`Taramira` kept separate per Rule 6).
+  - **Minimum lot count (Assumption):** Default filter set to **3 lots per village** to reduce small-sample bias.
+  - **Imputed `"nt"` rows:** Use **42.0%**, flag each row (`oil_imputed_flag = TRUE`), and show the **count of flagged rows next to each village**.
+- **Impact:** No change to Must-Have (M) scope or the 21 January 2027 release date.
