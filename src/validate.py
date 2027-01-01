@@ -1,19 +1,30 @@
+"""Validate loaded HarvestIQ parquet files and export duplicates/test rows.
+Run: python src/validate.py
+"""
 import re
 from pathlib import Path
+import duckdb
 import pandas as pd
 
-# BRD Section 8 & Annexure B columns
+ROOT = Path(__file__).resolve().parents[1]
+LOADED_DIR = ROOT / "data/loaded"
+OUT_DIR = ROOT / "outputs"
+
 EXPECTED_COLUMNS = [
     "TXN_NO",
     "TXN_DATE",
     "TYPE",
-    "PARTY_NAME",
-    "MOBILE",
+    "PARTY_CODE",
+    "VILLAGE",
     "VARIETY",
     "GRADE",
     "QTY",
     "UNIT",
     "RATE",
+    "AMOUNT",
+    "MARKET",
+    "PAY_DATE",
+    "REMARKS",
     "OIL_PCT",
     "MOISTURE",
 ]
@@ -25,70 +36,94 @@ TEST_PATTERN = re.compile(r"\b(test|demo|sample|dummy)\b", re.IGNORECASE)
 
 
 def parse_numeric(series: pd.Series) -> pd.Series:
-    cleaned = series.astype(str).str.replace("%", "", regex=False).str.strip()
+    cleaned = series.astype(str).str.replace("%", "", regex=False).str.replace(",", "", regex=False).str.strip()
     return pd.to_numeric(cleaned, errors="coerce")
 
 
-def validate_dataframe(df: pd.DataFrame, source_name: str, output_dir: str = "outputs"):
-    df = df.copy()
-    df.columns = [c.strip().upper() for c in df.columns]
+def main():
+    raw_parquet = LOADED_DIR / "raw_transactions.parquet"
+    aside_parquet = LOADED_DIR / "set_aside.parquet"
 
-    # Check missing expected columns
+    if not raw_parquet.exists():
+        raise FileNotFoundError(f"Missing {raw_parquet}. Run `python src/load.py` first.")
+
+    con = duckdb.connect()
+    df = con.execute(f"SELECT * FROM '{raw_parquet.as_posix()}'").df()
+    aside_df = con.execute(f"SELECT * FROM '{aside_parquet.as_posix()}'").df() if aside_parquet.exists() else pd.DataFrame()
+
     missing_cols = [c for c in EXPECTED_COLUMNS if c not in df.columns]
     if missing_cols:
-        raise ValueError(f"[{source_name}] Missing expected columns: {missing_cols}")
+        raise ValueError(f"Missing expected columns: {missing_cols}")
 
-    print(f"\n=== Validation Results: {source_name} ({len(df)} rows) ===")
+    print(f"\n=== Column-Level Validation: raw_transactions.parquet ({len(df)} rows) ===")
 
-    # 1. Column-level checks (printed on every load)
     checks = {}
 
-    # TXN_NO: not empty
+    # TXN_NO
     txn_ok = df["TXN_NO"].notna() & (df["TXN_NO"].astype(str).str.strip() != "")
     checks["TXN_NO"] = f"PASS={txn_ok.sum()}, FAIL={(~txn_ok).sum()} (rule: not empty)"
 
-    # TXN_DATE: valid date within Dec 2025 - Nov 2026 (DD-MM-YYYY assumed for ambiguous)
+    # TXN_DATE
     parsed_date = pd.to_datetime(df["TXN_DATE"], dayfirst=True, errors="coerce")
     date_ok = parsed_date.notna() & (parsed_date >= DATE_START) & (parsed_date <= DATE_END)
     checks["TXN_DATE"] = f"PASS={date_ok.sum()}, FAIL={(~date_ok).sum()} (rule: valid date Dec 2025 - Nov 2026)"
 
-    # TYPE: non-empty & recognized value
+    # TYPE
     norm_type = df["TYPE"].astype(str).str.strip().str.upper()
     type_ok = df["TYPE"].notna() & norm_type.isin(VALID_TYPES)
     checks["TYPE"] = f"PASS={type_ok.sum()}, FAIL={(~type_ok).sum()} (rule: recognized transaction type)"
 
-    # PARTY_NAME & MOBILE: presence check only (never print raw PII values!)
-    party_ok = df["PARTY_NAME"].notna() & (df["PARTY_NAME"].astype(str).str.strip() != "")
-    checks["PARTY_NAME"] = f"PASS={party_ok.sum()}, FAIL={(~party_ok).sum()} (rule: not empty; masked to farmer_code)"
+    # PARTY_CODE (masked ID; no PII)
+    pcode_ok = df["PARTY_CODE"].notna() & (df["PARTY_CODE"].astype(str).str.strip() != "")
+    checks["PARTY_CODE"] = f"PASS={pcode_ok.sum()}, FAIL={(~pcode_ok).sum()} (rule: not empty; masked ID)"
 
-    mobile_str = df["MOBILE"].astype(str).str.replace(r"\D", "", regex=True)
-    mobile_ok = mobile_str.str.len() == 10
-    checks["MOBILE"] = f"PASS={mobile_ok.sum()}, FAIL={(~mobile_ok).sum()} (rule: 10 digits; masked to farmer_code)"
+    # VILLAGE
+    vil_ok = df["VILLAGE"].notna() & (df["VILLAGE"].astype(str).str.strip() != "")
+    checks["VILLAGE"] = f"PASS={vil_ok.sum()}, BLANK={(~vil_ok).sum()} (rule: not empty for R18)"
 
-    # VARIETY: not empty
+    # VARIETY
     var_ok = df["VARIETY"].notna() & (df["VARIETY"].astype(str).str.strip() != "")
     checks["VARIETY"] = f"PASS={var_ok.sum()}, FAIL={(~var_ok).sum()} (rule: not empty; Taramira segregated)"
 
-    # GRADE: not empty
+    # GRADE
     grade_ok = df["GRADE"].notna() & (df["GRADE"].astype(str).str.strip() != "")
-    checks["GRADE"] = f"PASS={grade_ok.sum()}, FAIL={(~grade_ok).sum()} (rule: not empty)"
+    checks["GRADE"] = f"PASS={grade_ok.sum()}, BLANK={(~grade_ok).sum()} (rule: not empty)"
 
-    # QTY: numeric > 0
+    # QTY
     qty_num = parse_numeric(df["QTY"])
     qty_ok = qty_num.notna() & (qty_num > 0)
     checks["QTY"] = f"PASS={qty_ok.sum()}, FAIL={(~qty_ok).sum()} (rule: numeric > 0)"
 
-    # UNIT: Qtl / Bori / Kg
+    # UNIT
     norm_unit = df["UNIT"].astype(str).str.strip().str.upper()
     unit_ok = norm_unit.isin({"QTL", "BORI", "KG", "QUINTAL"})
     checks["UNIT"] = f"PASS={unit_ok.sum()}, FAIL={(~unit_ok).sum()} (rule: Qtl/Bori/Kg)"
 
-    # RATE: numeric > 0
+    # RATE
     rate_num = parse_numeric(df["RATE"])
     rate_ok = rate_num.notna() & (rate_num > 0)
     checks["RATE"] = f"PASS={rate_ok.sum()}, FAIL={(~rate_ok).sum()} (rule: numeric > 0; <200 = per kg)"
 
-    # OIL_PCT: "nt" -> 42.0% + flag; blank logged separately; numeric between 25 and 60
+    # AMOUNT
+    amt_num = parse_numeric(df["AMOUNT"])
+    amt_ok = amt_num.notna() & (amt_num > 0)
+    checks["AMOUNT"] = f"PASS={amt_ok.sum()}, FAIL={(~amt_ok).sum()} (rule: numeric > 0)"
+
+    # MARKET
+    mkt_ok = df["MARKET"].notna() & (df["MARKET"].astype(str).str.strip() != "")
+    checks["MARKET"] = f"PASS={mkt_ok.sum()}, BLANK={(~mkt_ok).sum()} (rule: market/gate source present)"
+
+    # PAY_DATE
+    pay_blank = df["PAY_DATE"].isna() | (df["PAY_DATE"].astype(str).str.strip() == "")
+    pay_parsed = pd.to_datetime(df["PAY_DATE"], dayfirst=True, errors="coerce")
+    pay_ok = pay_blank | pay_parsed.notna()
+    checks["PAY_DATE"] = f"PASS={pay_ok.sum()}, BLANK={pay_blank.sum()}, FAIL={(~pay_ok).sum()} (rule: blank or valid date)"
+
+    # REMARKS
+    rem_blank = df["REMARKS"].isna() | (df["REMARKS"].astype(str).str.strip() == "")
+    checks["REMARKS"] = f"POPULATED={(~rem_blank).sum()}, BLANK={rem_blank.sum()} (rule: free text, check for test/notes)"
+
+    # OIL_PCT
     oil_raw = df["OIL_PCT"].astype(str).str.strip().str.lower()
     is_nt = oil_raw == "nt"
     is_blank_oil = df["OIL_PCT"].isna() | (oil_raw == "") | (oil_raw == "nan")
@@ -100,7 +135,7 @@ def validate_dataframe(df: pd.DataFrame, source_name: str, output_dir: str = "ou
         f"(rule: numeric 25-60 or 'nt'->42% flagged)"
     )
 
-    # MOISTURE: blank allowed for review, numeric between 0 and 30
+    # MOISTURE
     moist_num = parse_numeric(df["MOISTURE"])
     moist_blank = df["MOISTURE"].isna() | (df["MOISTURE"].astype(str).str.strip() == "")
     moist_ok = moist_blank | (moist_num.notna() & (moist_num >= 0) & (moist_num <= 30))
@@ -112,35 +147,41 @@ def validate_dataframe(df: pd.DataFrame, source_name: str, output_dir: str = "ou
     for col, status in checks.items():
         print(f"  [{col}] {status}")
 
-    # 2. Identify Duplicate rows & Test rows (NO PII in output!)
-    non_pii_cols = [c for c in EXPECTED_COLUMNS if c not in {"PARTY_NAME", "MOBILE"}]
-    dup_mask = df.duplicated(keep="first")
+    # Collect Duplicates (from set_aside.parquet) + Test Rows (from raw_transactions.parquet)
+    flagged_rows = []
+
+    if not aside_df.empty:
+        for _, r in aside_df.iterrows():
+            flagged_rows.append({
+                "source_file": r.get("source_file", ""),
+                "source_row": r.get("source_row", ""),
+                "TXN_NO": r.get("TXN_NO", ""),
+                "TXN_DATE": r.get("TXN_DATE", ""),
+                "TYPE": r.get("TYPE", ""),
+                "VARIETY": r.get("VARIETY", ""),
+                "reason": r.get("reason", "SET_ASIDE_DUPLICATE"),
+            })
 
     test_mask = pd.Series(False, index=df.index)
-    for col in ["TXN_NO", "TYPE", "PARTY_NAME", "VARIETY", "GRADE"]:
+    for col in ["TXN_NO", "TYPE", "PARTY_CODE", "VARIETY", "GRADE", "REMARKS"]:
         test_mask = test_mask | df[col].astype(str).str.contains(TEST_PATTERN, na=False)
 
-    flagged = []
-    for idx in df.index[dup_mask | test_mask]:
-        reasons = []
-        if dup_mask.loc[idx]:
-            reasons.append("EXACT_DUPLICATE")
-        if test_mask.loc[idx]:
-            reasons.append("TEST_ROW")
-        row_out = {
-            "source_file": source_name,
-            "row_number": int(idx) + 2,  # +2 assuming header row 1
-            "TXN_NO": df.loc[idx, "TXN_NO"],
-            "TXN_DATE": df.loc[idx, "TXN_DATE"],
-            "TYPE": df.loc[idx, "TYPE"],
-            "VARIETY": df.loc[idx, "VARIETY"],
-            "reason": ";".join(reasons),
-        }
-        flagged.append(row_out)
+    for _, r in df[test_mask].iterrows():
+        flagged_rows.append({
+            "source_file": r.get("source_file", ""),
+            "source_row": r.get("source_row", ""),
+            "TXN_NO": r.get("TXN_NO", ""),
+            "TXN_DATE": r.get("TXN_DATE", ""),
+            "TYPE": r.get("TYPE", ""),
+            "VARIETY": r.get("VARIETY", ""),
+            "reason": "TEST_ROW",
+        })
 
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
-    flagged_path = Path(output_dir) / "duplicates_and_test_rows.csv"
-    pd.DataFrame(flagged).to_csv(flagged_path, index=False)
-    print(f"  -> Flagged duplicates/test rows saved to: {flagged_path} ({len(flagged)} rows)")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    flagged_path = OUT_DIR / "duplicates_and_test_rows.csv"
+    pd.DataFrame(flagged_rows).to_csv(flagged_path, index=False)
+    print(f"\n-> Duplicates & test rows saved to: {flagged_path} ({len(flagged_rows)} rows)")
 
-    return checks, flagged_path
+
+if __name__ == "__main__":
+    main()
